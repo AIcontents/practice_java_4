@@ -1,0 +1,18 @@
+# Gradle / сборка
+.gradle/
+build/
+out/
+bin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Секреты и локальное состояние (не коммитить!)
+.env
+.deploy/
+backups/
+*.log
+HELP.md

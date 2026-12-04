@@ -1,0 +1,175 @@
+name: CI/CD
+
+# Pull request: анализ, сборка, тесты и сборка образа - БЕЗ публикации и развёртывания.
+# Слияние в main: после успешных проверок образ публикуется в registry (тег = идентификатор коммита)
+# и разворачивается на учебном стенде с проверкой работоспособности.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Этапы 1-4: исходный код и среда, статический анализ, сборка и тесты, отчёты
+  verify:
+    name: "1-4. Анализ, сборка, тесты, отчёты"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: "1. Получение исходного кода"
+        uses: actions/checkout@v5
+
+      - name: "1. Подготовка среды: JDK 21 и кэш Gradle"
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: "2. Статический анализ и форматирование (Checkstyle - Java, ktlint - Kotlin)"
+        run: ./gradlew checkstyleMain checkstyleTest spotlessCheck --no-daemon
+
+      - name: "3. Сборка и автоматизированные тесты (модульные, интеграционные с Testcontainers, сквозные)"
+        run: ./gradlew build --no-daemon
+
+      - name: "4. Сводка по тестам и покрытию"
+        if: always()
+        run: python3 scripts/ci-summary.py >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "4. Публикация отчётов о тестировании и покрытии (artifacts)"
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: reports
+          path: |
+            build/reports/tests/test
+            build/reports/jacoco/test
+            build/reports/checkstyle
+            build/test-results/test
+          if-no-files-found: warn
+
+  # Этапы 5-6: сборка контейнерного образа и публикация (публикуется только после слияния в main)
+  image:
+    name: "5-6. Образ: сборка и публикация"
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: "Имя образа (registry требует нижний регистр)"
+        id: meta
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: "5. Сборка контейнерного образа (многоэтапный Dockerfile)"
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: "6. Вход в registry"
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: "6. Публикация образа (тег = идентификатор коммита)"
+        if: github.event_name == 'push'
+        env:
+          IMAGE_REF: ${{ steps.meta.outputs.image }}:${{ github.sha }}
+        run: docker push "$IMAGE_REF"
+
+  # Этапы 7-8: развёртывание на учебном стенде и проверка работоспособности.
+  # Выполняется на runner, установленном на стенде (метки self-hosted, stand), только после слияния в main.
+  deploy:
+    name: "7-8. Развёртывание на стенд и проверка"
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, stand]
+    environment: stand
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ${{ needs.image.outputs.image }}
+      TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: "Подготовка каталога стенда (compose.yaml и скрипты)"
+        env:
+          CONFIGURED_DIR: ${{ vars.DEPLOY_DIR }}
+        run: |
+          DEPLOY_DIR="${CONFIGURED_DIR:-$HOME/helpdesk-stand}"
+          echo "DEPLOY_DIR=$DEPLOY_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$DEPLOY_DIR"
+          cp compose.yaml "$DEPLOY_DIR/"
+          rm -rf "$DEPLOY_DIR/scripts"
+          cp -r scripts "$DEPLOY_DIR/scripts"
+          chmod +x "$DEPLOY_DIR"/scripts/*.sh
+
+      - name: "Конфигурация стенда из секретов CI/CD (.env)"
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          POSTGRES_DB: ${{ vars.POSTGRES_DB }}
+          POSTGRES_USER: ${{ vars.POSTGRES_USER }}
+          APP_PORT: ${{ vars.APP_PORT }}
+          SPRING_PROFILES_ACTIVE: ${{ vars.SPRING_PROFILES_ACTIVE }}
+        run: |
+          umask 077
+          {
+            echo "POSTGRES_DB=${POSTGRES_DB:-helpdesk}"
+            echo "POSTGRES_USER=${POSTGRES_USER:-helpdesk}"
+            echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Не задан секрет POSTGRES_PASSWORD}"
+            echo "APP_PORT=${APP_PORT:-8080}"
+            echo "APP_IMAGE=${IMAGE}"
+            echo "APP_TAG=${TAG}"
+            echo "SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE:-demo}"
+          } > "$DEPLOY_DIR/.env"
+
+      - name: "Вход в registry (пакет может быть приватным)"
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
+
+      - name: "7. Развёртывание образа (при неудачной проверке - автоматический возврат к предыдущему)"
+        run: cd "$DEPLOY_DIR" && scripts/deploy.sh "$TAG"
+
+      - name: "8. Проверка работоспособности после развёртывания"
+        run: cd "$DEPLOY_DIR" && set -a && . ./.env && set +a && scripts/smoke-test.sh
+
+      - name: "Идентификатор развёрнутого образа"
+        if: success()
+        run: |
+          {
+            echo "### Развёрнуто на учебном стенде"
+            echo "- Образ: \`${IMAGE}:${TAG}\`"
+            echo "- ID образа: \`$(docker inspect --format '{{.Id}}' "${IMAGE}:${TAG}")\`"
+            echo "- Digest: \`$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${TAG}" 2>/dev/null || echo н/д)\`"
+            echo "- Коммит: \`${TAG}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

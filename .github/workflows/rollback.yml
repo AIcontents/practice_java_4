@@ -1,0 +1,44 @@
+name: Rollback
+
+# Ручной возврат стенда к предыдущему (или указанному) образу приложения.
+# Запуск: Actions -> Rollback -> Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Тег образа (идентификатор коммита). Пусто - предыдущий успешно развёрнутый"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: "Возврат к предыдущему образу"
+    runs-on: [self-hosted, stand]
+    environment: stand
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: "Вход в registry"
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
+
+      - name: "Возврат"
+        env:
+          CONFIGURED_DIR: ${{ vars.DEPLOY_DIR }}
+          TARGET_TAG: ${{ inputs.image_tag }}
+        run: |
+          DEPLOY_DIR="${CONFIGURED_DIR:-$HOME/helpdesk-stand}"
+          rm -rf "$DEPLOY_DIR/scripts"
+          cp -r scripts "$DEPLOY_DIR/scripts"
+          chmod +x "$DEPLOY_DIR"/scripts/*.sh
+          cd "$DEPLOY_DIR"
+          scripts/rollback.sh "$TARGET_TAG"

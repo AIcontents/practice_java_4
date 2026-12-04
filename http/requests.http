@@ -1,0 +1,91 @@
+### Коллекция HTTP-запросов (IntelliJ IDEA HTTP Client / VS Code REST Client).
+### Запустите приложение (docker compose up -d --build) и выполняйте запросы по порядку.
+
+@host = http://localhost:8080
+
+### 1. Здоровье приложения (health check)
+GET {{host}}/actuator/health
+
+### 2. Справочник категорий
+GET {{host}}/api/categories
+
+### 3. Добавить категорию (повторный запрос -> 409 DUPLICATE_CATEGORY)
+POST {{host}}/api/categories
+Content-Type: application/json
+
+{ "name": "Безопасность" }
+
+### 4. Создать заявку (201, статус NEW; срок должен быть в будущем - поправьте дату)
+POST {{host}}/api/tickets
+Content-Type: application/json
+
+{
+  "title": "Не работает VPN",
+  "description": "После обновления клиента не устанавливается соединение",
+  "categoryId": 4,
+  "priority": "HIGH",
+  "dueAt": "2030-01-01T12:00:00Z"
+}
+
+### 5. Ошибка валидации (400): нет заголовка и категории
+POST {{host}}/api/tickets
+Content-Type: application/json
+
+{ "description": "заявка без заголовка" }
+
+### 6. Получить заявку по id (404, если нет)
+GET {{host}}/api/tickets/1
+
+### 7. Заявка не найдена (404)
+GET {{host}}/api/tickets/999999
+
+### 8. Изменить описание, приоритет и срок (PATCH, только переданные поля)
+PATCH {{host}}/api/tickets/1
+Content-Type: application/json
+
+{ "priority": "MEDIUM", "description": "Уточнение: ошибка 809" }
+
+### 9. Взять в работу (NEW -> IN_PROGRESS)
+PATCH {{host}}/api/tickets/1/status
+Content-Type: application/json
+
+{ "status": "IN_PROGRESS", "comment": "Беру в работу" }
+
+### 10. Решить (IN_PROGRESS -> RESOLVED)
+PATCH {{host}}/api/tickets/1/status
+Content-Type: application/json
+
+{ "status": "RESOLVED", "comment": "Проблема устранена" }
+
+### 11. Запрещённый переход (409): закрытую заявку нельзя вернуть в работу
+PATCH {{host}}/api/tickets/1/status
+Content-Type: application/json
+
+{ "status": "IN_PROGRESS" }
+
+### 12. Правка закрытой заявки (409 TICKET_CLOSED)
+PATCH {{host}}/api/tickets/1
+Content-Type: application/json
+
+{ "description": "поздняя правка" }
+
+### 13. История изменения статусов
+GET {{host}}/api/tickets/1/history
+
+### 14. Список заявок: фильтры, сортировка, пагинация
+GET {{host}}/api/tickets?status=NEW&priority=HIGH&page=0&size=10&sortBy=createdAt&order=desc
+
+### 15. Только просроченные заявки
+GET {{host}}/api/tickets?overdue=true
+
+### 16. Поиск по тексту и категории
+GET {{host}}/api/tickets?q=vpn&categoryId=4
+
+### 17. Статистика за период [from, to) (Kotlin)
+GET {{host}}/api/reports/summary?from=2020-01-01T00:00:00Z&to=2100-01-01T00:00:00Z
+
+### 18. Неверный период (400 INVALID_PERIOD)
+GET {{host}}/api/reports/summary?from=2026-03-02T00:00:00Z&to=2026-03-01T00:00:00Z
+
+### 19. OpenAPI-описание (Swagger UI: {{host}}/swagger-ui.html)
+GET {{host}}/v3/api-docs

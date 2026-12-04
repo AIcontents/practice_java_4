@@ -1,0 +1,4 @@
+# Единые переводы строк: LF везде (важно для gradlew и shell-скриптов в Docker/CI)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary

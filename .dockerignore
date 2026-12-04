@@ -1,0 +1,13 @@
+.git
+.github
+.gradle
+build
+out
+.idea
+.vscode
+.env
+.deploy
+backups
+docs
+http
+*.md
