@@ -112,10 +112,8 @@ GitHub Actions ([ci.yml](.github/workflows/ci.yml)): анализ -> сборк�
 | [docs/03-operations.md](docs/03-operations.md) | запуск, сохранность данных, логи, backup/restore, диагностика, откат |
 | [docs/04-ci-cd.md](docs/04-ci-cd.md) | pipeline, секреты, стенд, возврат к образу, политика миграций |
 | [docs/05-report.md](docs/05-report.md) | краткий отчёт (задачи, время, дефекты, Kotlin, ограничения) |
-| [docs/06-defense.md](docs/06-defense.md) | план защиты и ответы на вопросы |
 | [docs/defects.md](docs/defects.md) | журнал дефектов |
 | [docs/versions.md](docs/versions.md) | зафиксированные версии инструментов |
-| [docs/07-checklist.md](docs/07-checklist.md) | чек-лист сдачи: что осталось выполнить на вашей стороне |
 
 ## Примечания
 * Windows: скрипты `scripts/*.sh` запускаются из Git Bash или WSL; в pipeline им выставляется право на запуск, а переводы
